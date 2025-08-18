@@ -6,11 +6,13 @@ import {
   FaUsers,
   FaSearch,
   FaFilePdf,
+  FaUndo,
 } from "react-icons/fa";
 import { useDispatch } from "react-redux";
 import { generateWeeklySalesPDF } from "../../../redux/actions/salesActions";
 import Loader from "../../Loader/Loader";
 import ClientSalesModal from "./ClientSalesModal";
+import GeneralReturnForm from "../Returns/GeneralReturnForm";
 import { useParams } from "react-router-dom";
 import instance from "../../../api/axiosConfig";
 import getUserFromSessionStorage from "../../getSession";
@@ -22,6 +24,8 @@ const SheetsWeeklySales = () => {
   const [selectedClient, setSelectedClient] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [showReturnForm, setShowReturnForm] = useState(false);
+  const [selectedSaleId, setSelectedSaleId] = useState(null);
   const { clientId } = useParams();
   const dispatch = useDispatch();
 
@@ -34,30 +38,15 @@ const SheetsWeeklySales = () => {
       setLoading(true);
       let url;
       if (clientId) {
-        url = `${
-          import.meta.env.VITE_API_URL
-        }/api/sheets/sales/weekly/client/${clientId}`;
+        url = `/api/sheets/sales/weekly/client/${clientId}`;
       } else {
         const user = getUserFromSessionStorage();
-        url = `${import.meta.env.VITE_API_URL}/api/sheets/sales/weekly/user/${
-          user.uid
-        }`;
+        url = `/api/sheets/sales/weekly/user/${user.uid}`;
       }
       const response = await instance.get(url);
 
       const data = response.data;
-      if (clientId) {
-        setWeeklyData({
-          clients: [data],
-          weekInfo: data.weekInfo,
-          totalSales: data.salesCount,
-          totalAmount: data.totalSales,
-          averageSale: data.averageSale,
-          clientsCount: 1,
-        });
-      } else {
-        setWeeklyData(data);
-      }
+      setWeeklyData(data);
     } catch (error) {
       console.error("Error:", error);
       setError(error.message);
@@ -100,6 +89,17 @@ const SheetsWeeklySales = () => {
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setSelectedClient(null);
+  };
+
+  const handleProcessReturn = (saleId) => {
+    setSelectedSaleId(saleId);
+    setShowReturnForm(true);
+  };
+
+  const handleReturnSuccess = () => {
+    setShowReturnForm(false);
+    setSelectedSaleId(null);
+    fetchWeeklySales();
   };
 
   const formatCurrency = (amount) => {
@@ -209,21 +209,21 @@ const SheetsWeeklySales = () => {
             <div className="flex items-center">
               <FaDollarSign className="text-green-500 text-xl mr-2" />
               <div>
-                <div className="text-sm text-gray-600">Total Ventas</div>
+                <div className="text-sm text-gray-600">Ventas Brutas</div>
                 <div className="text-2xl font-bold text-green-600">
-                  {formatCurrency(weeklyData.totalAmount)}
+                  {formatCurrency(weeklyData.totalGrossSales || 0)}
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="bg-purple-50 p-4 rounded-lg">
+          <div className="bg-red-50 p-4 rounded-lg">
             <div className="flex items-center">
-              <FaDollarSign className="text-purple-500 text-xl mr-2" />
+              <FaUndo className="text-red-500 text-xl mr-2" />
               <div>
-                <div className="text-sm text-gray-600">Cantidad Ventas</div>
-                <div className="text-2xl font-bold text-purple-600">
-                  {weeklyData.totalSales}
+                <div className="text-sm text-gray-600">Devoluciones</div>
+                <div className="text-2xl font-bold text-red-600">
+                  {formatCurrency(weeklyData.totalReturns || 0)}
                 </div>
               </div>
             </div>
@@ -233,9 +233,9 @@ const SheetsWeeklySales = () => {
             <div className="flex items-center">
               <FaDollarSign className="text-orange-500 text-xl mr-2" />
               <div>
-                <div className="text-sm text-gray-600">Promedio</div>
+                <div className="text-sm text-gray-600">Monto Neto a Cobrar</div>
                 <div className="text-2xl font-bold text-orange-600">
-                  {formatCurrency(weeklyData.averageSale)}
+                  {formatCurrency(weeklyData.totalAmount || 0)}
                 </div>
               </div>
             </div>
@@ -283,13 +283,13 @@ const SheetsWeeklySales = () => {
                   Cliente
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Total Gastado
+                  Ventas
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Cantidad Compras
+                  Devoluciones
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Promedio
+                  Monto Neto
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Última Compra
@@ -319,15 +319,24 @@ const SheetsWeeklySales = () => {
                         <div className="text-sm font-semibold text-green-600">
                           {formatCurrency(Number(client.totalSales) || 0)}
                         </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-gray-900">
-                          {client.salesCount ?? 0}
+                        <div className="text-xs text-gray-500">
+                          {client.salesCount ?? 0} compras
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-gray-900">
-                          {formatCurrency(Number(client.averageSale) || 0)}
+                        <div className="text-sm font-semibold text-red-600">
+                          {formatCurrency(Number(client.totalReturns) || 0)}
+                        </div>
+                        <div className="text-xs text-gray-500">
+                          {client.returnsCount ?? 0} devoluciones
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <div className="text-sm font-semibold text-blue-600">
+                          {formatCurrency(Number(client.netAmount) || 0)}
+                        </div>
+                        <div className="text-xs text-green-600">
+                          A cobrar
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
@@ -380,6 +389,13 @@ const SheetsWeeklySales = () => {
                               />
                             </svg>
                           </button>
+                          <button
+                            onClick={() => handleProcessReturn(client.clientId)}
+                            className="text-orange-600 hover:text-orange-900 p-1 rounded"
+                            title="Procesar devolución"
+                          >
+                            <FaUndo size={16} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -406,6 +422,15 @@ const SheetsWeeklySales = () => {
         isOpen={isModalOpen}
         onClose={handleCloseModal}
       />
+
+      {/* Modal de formulario de devolución */}
+      {showReturnForm && (
+        <GeneralReturnForm
+          clientId={selectedSaleId}
+          onClose={() => setShowReturnForm(false)}
+          onSuccess={handleReturnSuccess}
+        />
+      )}
     </div>
   );
 };

@@ -186,7 +186,6 @@ const DisplayProductDashboard = ({ products, client, user }) => {
     // Mostrar productos globales o productos asignados a este cliente
     const isGlobal = !product.clienteId;
     const isForThisClient = product.clienteId === id;
-    console.log(isForThisClient);
     const lowerCaseSearchTerm = searchTerm?.toLowerCase();
     const matchesSearch = product?.nombre
       ?.toLowerCase()

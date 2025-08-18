@@ -25,6 +25,7 @@ model User {
   createdAt  DateTime @default(now())
   clients    Client[]
   sales      Sale[]
+  returns    Return[]
 
   @@map("user")
 }
@@ -38,6 +39,7 @@ model Product {
   clientId  String?
   client    Client?   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   sales     Sale[]
+  returns   Return[]
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime? @updatedAt @map("updated_at")
   deleted   Boolean   @default(false)
@@ -54,6 +56,7 @@ model Client {
   user      User      @relation(fields: [userId], references: [id])
   sales     Sale[]
   products  Product[]
+  returns   Return[]
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime? @updatedAt @map("updated_at")
   deleted   Boolean   @default(false)
@@ -77,6 +80,7 @@ model Sale {
   client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
   product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
   tickets     Ticket[]
+  returns     Return[]
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime? @updatedAt @map("updated_at")
   deleted     Boolean   @default(false)
@@ -127,4 +131,25 @@ model Payment {
   deleted       Boolean   @default(false)
 
   @@map("payment")
+}
+
+model Return {
+  id          String    @id @default(uuid())
+  saleId      String?
+  productId   String
+  clientId    String
+  quantity    Int
+  amount      Float
+  reason      String?
+  status      String    @default("Procesada")
+  userId      String
+  sale        Sale?     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime? @updatedAt @map("updated_at")
+  deleted     Boolean   @default(false)
+
+  @@map("return")
 }

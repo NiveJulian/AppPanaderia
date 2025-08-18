@@ -236,9 +236,25 @@ async function getSaleData() {
 
 async function getWeeklyAllSalesByClient(clientId) {
   try {
+    // Calcular fechas de la semana actual
+    const today = new Date();
+    const currentDayOfWeek = today.getDay();
+    const diffToMonday = (currentDayOfWeek + 6) % 7;
+    const currentStartDate = new Date(today);
+    currentStartDate.setDate(today.getDate() - diffToMonday);
+    currentStartDate.setHours(0, 0, 0, 0);
+
+    const currentEndDate = new Date(currentStartDate);
+    currentEndDate.setDate(currentStartDate.getDate() + 6);
+    currentEndDate.setHours(23, 59, 59, 999);
+
     const sales = await prisma.sale.findMany({
       where: {
         clientId: clientId,
+        date: {
+          gte: currentStartDate,
+          lte: currentEndDate,
+        },
         orderStatus: {
           not: "Anulado",
         },
@@ -264,43 +280,22 @@ async function getWeeklyAllSalesByClient(clientId) {
       },
     });
 
-    if (sales.length === 0) {
-      return {
-        weekInfo: {
-          weekStart: moment().startOf("isoWeek").format("YYYY-MM-DD"),
-          weekEnd: moment().endOf("isoWeek").format("YYYY-MM-DD"),
-          weekNumber: moment().isoWeek(),
+    // Obtener devoluciones de la semana
+    const returns = await prisma.return.findMany({
+      where: {
+        clientId,
+        createdAt: {
+          gte: currentStartDate,
+          lte: currentEndDate,
         },
-        totalSales: 0,
-        totalAmount: 0,
-        salesCount: 0,
-        averageSale: 0,
-        products: [],
-        lastSaleDate: null,
-        paymentMethods: [],
-        message: "No se encontraron ventas para este cliente en esta semana",
-      };
-    }
-
-    // Calcular fechas de la semana actual
-    const today = new Date();
-    const currentDayOfWeek = today.getDay();
-    const diffToMonday = (currentDayOfWeek + 6) % 7;
-    const currentStartDate = new Date(today);
-    currentStartDate.setDate(today.getDate() - diffToMonday);
-    currentStartDate.setHours(0, 0, 0, 0);
-
-    const currentEndDate = new Date(currentStartDate);
-    currentEndDate.setDate(currentStartDate.getDate() + 6);
-    currentEndDate.setHours(23, 59, 59, 999);
-
-    // Filtrar ventas de la semana actual
-    const weeklySales = sales.filter((sale) => {
-      const saleDate = new Date(sale.date);
-      return saleDate >= currentStartDate && saleDate <= currentEndDate;
+        deleted: false,
+      },
+      include: {
+        product: true,
+      },
     });
 
-    if (weeklySales.length === 0) {
+    if (sales.length === 0 && returns.length === 0) {
       return {
         weekInfo: {
           weekStart: currentStartDate.toISOString().split("T")[0],
@@ -312,10 +307,13 @@ async function getWeeklyAllSalesByClient(clientId) {
           ),
         },
         totalSales: 0,
-        totalAmount: 0,
+        totalReturns: 0,
+        netAmount: 0,
         salesCount: 0,
+        returnsCount: 0,
         averageSale: 0,
         products: [],
+        returns: [],
         lastSaleDate: null,
         paymentMethods: [],
         message: "No se encontraron ventas para este cliente en esta semana",
@@ -324,26 +322,29 @@ async function getWeeklyAllSalesByClient(clientId) {
 
     // Procesar datos del cliente
     const clientData = {
-      clientId: weeklySales[0].client.id,
-      clientName: weeklySales[0].client.name,
-      clientPhone: weeklySales[0].client.phone || "",
+      clientId: sales.length > 0 ? sales[0].client.id : clientId,
+      clientName: sales.length > 0 ? sales[0].client.name : "",
+      clientPhone: sales.length > 0 ? sales[0].client.phone || "" : "",
       weekStart: currentStartDate.toISOString().split("T")[0],
       weekEnd: currentEndDate.toISOString().split("T")[0],
       totalSales: 0,
-      totalAmount: 0,
+      totalReturns: 0,
+      netAmount: 0,
       salesCount: 0,
+      returnsCount: returns.length,
       averageSale: 0,
       products: [],
+      returns: [],
       lastSaleDate: null,
       paymentMethods: new Set(),
     };
 
-    weeklySales.forEach((sale) => {
+    // Procesar ventas
+    sales.forEach((sale) => {
       clientData.totalSales += sale.total;
       clientData.salesCount += 1;
       clientData.paymentMethods.add(sale.payment);
 
-      // Agregar información del producto
       clientData.products.push({
         productId: sale.product.id,
         productName: sale.product.name,
@@ -354,7 +355,6 @@ async function getWeeklyAllSalesByClient(clientId) {
         saleTime: sale.time,
       });
 
-      // Actualizar fecha de última venta
       if (
         !clientData.lastSaleDate ||
         sale.date > new Date(clientData.lastSaleDate)
@@ -363,10 +363,24 @@ async function getWeeklyAllSalesByClient(clientId) {
       }
     });
 
-    // Calcular promedio y convertir Set a Array
-    clientData.averageSale = clientData.totalSales / clientData.salesCount;
+    // Procesar devoluciones
+    returns.forEach((ret) => {
+      clientData.totalReturns += ret.amount;
+      clientData.returns.push({
+        id: ret.id,
+        productName: ret.product.name,
+        quantity: ret.quantity,
+        amount: ret.amount,
+        reason: ret.reason,
+        date: ret.createdAt.toISOString().split("T")[0],
+      });
+    });
+
+    // Calcular monto neto y promedio
+    clientData.netAmount = clientData.totalSales - clientData.totalReturns;
+    clientData.averageSale = clientData.salesCount > 0 ? clientData.totalSales / clientData.salesCount : 0;
     clientData.paymentMethods = Array.from(clientData.paymentMethods);
-    clientData.totalAmount = clientData.totalSales;
+    clientData.totalAmount = clientData.netAmount;
 
     return {
       ...clientData,
@@ -582,6 +596,22 @@ async function getWeeklySalesByUser(uid) {
       },
     });
 
+    // Obtener devoluciones de la semana
+    const weeklyReturns = await prisma.return.findMany({
+      where: {
+        userId: uid,
+        createdAt: {
+          gte: currentStartDate,
+          lte: currentEndDate,
+        },
+        deleted: false,
+      },
+      include: {
+        product: true,
+        client: true,
+      },
+    });
+
     if (sales.length === 0) {
       return {
         weekInfo: {
@@ -594,6 +624,8 @@ async function getWeeklySalesByUser(uid) {
           ),
         },
         totalSales: 0,
+        totalGrossSales: 0,
+        totalReturns: 0,
         totalAmount: 0,
         clients: [],
         message: "No se encontraron ventas en esta semana",
@@ -612,10 +644,14 @@ async function getWeeklySalesByUser(uid) {
           weekStart: currentStartDate.toISOString().split("T")[0],
           weekEnd: currentEndDate.toISOString().split("T")[0],
           totalSales: 0,
+          totalReturns: 0,
+          netAmount: 0,
           totalAmount: 0,
           salesCount: 0,
+          returnsCount: 0,
           averageSale: 0,
           products: [],
+          returns: [],
           lastSaleDate: null,
           paymentMethods: new Set(),
         };
@@ -625,7 +661,6 @@ async function getWeeklySalesByUser(uid) {
       weeklySalesByClient[clientId].salesCount += 1;
       weeklySalesByClient[clientId].paymentMethods.add(sale.payment);
 
-      // Agregar información del producto
       weeklySalesByClient[clientId].products.push({
         productId: sale.product.id,
         productName: sale.product.name,
@@ -636,7 +671,6 @@ async function getWeeklySalesByUser(uid) {
         saleTime: sale.time,
       });
 
-      // Actualizar fecha de última venta
       if (
         !weeklySalesByClient[clientId].lastSaleDate ||
         sale.date > new Date(weeklySalesByClient[clientId].lastSaleDate)
@@ -647,16 +681,43 @@ async function getWeeklySalesByUser(uid) {
       }
     });
 
-    // Calcular promedios y convertir Sets a Arrays
+    // Agregar devoluciones a cada cliente
+    weeklyReturns.forEach((ret) => {
+      const clientId = ret.clientId;
+      if (weeklySalesByClient[clientId]) {
+        weeklySalesByClient[clientId].totalReturns += ret.amount;
+        weeklySalesByClient[clientId].returnsCount += 1;
+        weeklySalesByClient[clientId].returns.push({
+          id: ret.id,
+          productName: ret.product.name,
+          quantity: ret.quantity,
+          amount: ret.amount,
+          reason: ret.reason,
+          date: ret.createdAt.toLocaleDateString("es-AR"),
+          time: ret.createdAt.toLocaleTimeString("es-AR", {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+          }),
+        });
+      }
+    });
+
     const clientsData = Object.values(weeklySalesByClient).map((client) => ({
       ...client,
       averageSale: client.totalSales / client.salesCount,
       paymentMethods: Array.from(client.paymentMethods),
-      totalAmount: client.totalSales, // Para mantener compatibilidad
+      netAmount: client.totalSales - client.totalReturns,
+      totalAmount: client.totalSales,
     }));
 
-    const totalAmount = clientsData.reduce(
+    const totalGrossSales = clientsData.reduce(
       (sum, client) => sum + client.totalSales,
+      0
+    );
+
+    const totalReturns = clientsData.reduce(
+      (sum, client) => sum + client.totalReturns,
       0
     );
 
@@ -677,10 +738,12 @@ async function getWeeklySalesByUser(uid) {
         totalDays: 7,
       },
       totalSales: totalSales,
-      totalAmount: totalAmount,
-      averageSale: totalSales > 0 ? totalAmount / totalSales : 0,
+      totalGrossSales: totalGrossSales,
+      totalReturns: totalReturns,
+      totalAmount: totalGrossSales - totalReturns,
+      averageSale: totalSales > 0 ? totalGrossSales / totalSales : 0,
       clientsCount: clientsData.length,
-      clients: clientsData.sort((a, b) => b.totalSales - a.totalSales), // Ordenar por total de ventas descendente
+      clients: clientsData.sort((a, b) => b.totalSales - a.totalSales),
     };
   } catch (error) {
     console.error({ error: error.message });
@@ -1215,21 +1278,55 @@ async function getMonthlySalesByClient(clientId, year) {
       orderBy: { date: "asc" },
     });
 
-    // Agrupar por mes
-    const monthly = {};
-    sales.forEach(sale => {
-      const month = sale.date.getMonth() + 1; // 1-12
-      if (!monthly[month]) monthly[month] = [];
-      monthly[month].push(sale);
+    const returns = await prisma.return.findMany({
+      where: {
+        clientId,
+        deleted: false,
+        createdAt: {
+          gte: new Date(`${year}-01-01`),
+          lte: new Date(`${year}-12-31`),
+        },
+      },
+      orderBy: { createdAt: "asc" },
     });
 
-    // Formatear respuesta
-    return Object.entries(monthly).map(([month, sales]) => ({
-      month: Number(month),
-      total: sales.reduce((sum, s) => sum + s.total, 0),
-      salesCount: sales.length,
-      sales,
-    }));
+    // Agrupar ventas por mes
+    const monthlySales = {};
+    sales.forEach(sale => {
+      const month = sale.date.getMonth() + 1;
+      if (!monthlySales[month]) monthlySales[month] = [];
+      monthlySales[month].push(sale);
+    });
+
+    // Agrupar devoluciones por mes
+    const monthlyReturns = {};
+    returns.forEach(ret => {
+      const month = ret.createdAt.getMonth() + 1;
+      if (!monthlyReturns[month]) monthlyReturns[month] = [];
+      monthlyReturns[month].push(ret);
+    });
+
+    // Crear respuesta combinada para todos los meses del año
+    const result = [];
+    for (let month = 1; month <= 12; month++) {
+      const monthSales = monthlySales[month] || [];
+      const monthReturns = monthlyReturns[month] || [];
+      const totalSales = monthSales.reduce((sum, s) => sum + s.total, 0);
+      const totalReturns = monthReturns.reduce((sum, r) => sum + r.amount, 0);
+      
+      result.push({
+        month,
+        totalSales,
+        totalReturns,
+        netAmount: totalSales - totalReturns,
+        salesCount: monthSales.length,
+        returnsCount: monthReturns.length,
+        sales: monthSales,
+        returns: monthReturns,
+      });
+    }
+
+    return result;
   } catch (error) {
     console.log({ error: error.message });
     throw new Error("Error obteniendo ventas mensuales del cliente");

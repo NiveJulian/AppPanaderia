@@ -6,7 +6,13 @@ async function registerSaleDashboard(data) {
   try {
     const { productos, formaPago, total, idCliente, uid } = data;
 
-    const currentTime = new Date().toLocaleTimeString("es-AR", {
+    // Usar zona horaria de Argentina
+    const argentinaDate = new Date().toLocaleString("en-US", {
+      timeZone: "America/Argentina/Buenos_Aires"
+    });
+    const currentDate = new Date(argentinaDate);
+    
+    const currentTime = currentDate.toLocaleTimeString("es-AR", {
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
@@ -26,6 +32,8 @@ async function registerSaleDashboard(data) {
             payment: formaPago,
             orderStatus: statePayment,
             total: parseFloat(prod.cantidad * prod.precio),
+            date: currentDate,
+            time: currentTime,
             userId: uid,
           },
           include: {
